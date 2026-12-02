@@ -448,7 +448,7 @@ function shell(){
   const badgeOf = v => v==="factory" ? app.orders.filter(o=>o["状態"]==="製造待ち").length : v==="pay" ? app.orders.filter(o=>o["状態"]==="入金待ち").length : v==="home" && !isLico() ? app.orders.filter(o=>o["状態"]==="お渡し・発送待ち").length : 0;
   const who = isLico() ? "LICO本部" : (app.cafeName || S.CAFES?.[app.cafeId] || "加盟店");
   $("#root").innerHTML = `
-  ${DEMO?`<div class="demo-bar">見本データで表示中<a href="?demo=${DEMO==="lico"?"cafe":"lico"}">${DEMO==="lico"?"カフェ側を見る":"本部側を見る"}</a></div>`:""}
+  ${DEMO?`<div class="demo-bar">見本画面（注文は入っていません）<a href="?demo=${DEMO==="lico"?"cafe":"lico"}">${DEMO==="lico"?"カフェ側を見る":"本部側を見る"}</a></div>`:""}
   <div class="app">
     <aside class="side" aria-label="メニュー">
       <div class="brand"><div class="brand-mark">IT</div><div><b>ITTENMON</b><small>${isLico()?"本部（フランチャイズ管理）":"加盟店 パートナー"}</small></div></div>
@@ -886,7 +886,7 @@ function demoArt(id){
 }
 let demoDB = null;
 function demoInit(){
-  const cafes = Object.assign({}, S.CAFES||{}, { minato:"みなとベーカリー", nishi:"西新コーヒースタンド" }); S.CAFES = cafes;
+  const cafes = Object.assign({}, S.CAFES||{}); S.CAFES = cafes;  // 見本の店舗（みなと・西新）は出さない
   const names = ["佐藤 美咲","田中 健","鈴木 陽菜","高橋 蓮","伊藤 結衣","渡辺 大和","山本 さくら","中村 湊","小林 芽依","加藤 颯","吉田 心春","山田 悠真","松本 葵","井上 陸","木村 凛","林 楓","清水 樹","山口 美月"];
   const items = ["スマホケース iPhone 15（白）×1","スマホケース iPhone 16 Pro（透明）×1","ペットのメモリアルボード ×1","スマホケース iPhone 14（白）×1","スマホケース Galaxy S24（黒）×2","ペットのメモリアルボード ×2"];
   const sts = ["製造待ち","製造待ち","製作中","検品・梱包","お渡し・発送待ち","お渡し・発送待ち","入金待ち","入金待ち","完了","完了","完了","決済待ち","製作中","製造待ち","お渡し・発送待ち","完了","入金待ち","キャンセル"];
@@ -897,7 +897,7 @@ function demoInit(){
     return {"注文番号":`2610${pad(31-Math.floor(i/3))}-${pad(i%3+1)}`,"受付日時":t,"受付":cafe?"カフェ":"ネット","カフェ":cafe?cafes[cafe]:"","状態":st,"お名前":n,"フリガナ":"","メール":`demo${i}@example.com`,"電話":`090-0000-${pad(i)}${pad(i)}`,"受取方法":cafe?"店頭で受け取る":(i%2?"配送":"店頭で受け取る"),"郵便番号":cafe?"":"819-0161","住所":cafe||i%2===0?"":"福岡市西区今宿東1丁目",
       "注文内容":items[i%6],"数量":i%6===4?2:1,"小計":amount,"送料":0,"合計":amount,"写真":ph,"写真受領":ph&&i%5!==0?"はい":"いいえ","納期":due,"担当":i%4===0?"山下":"","メモ":"","お客様のご要望":i%4===1?"文字は少し大きめでお願いします":"","入金日時":"","更新日時":t+36e5,"支払い方法":cafe?"現金（週1振込）":"オンライン決済（カード等）","クーポン":"",items:[],folderId:ph?"demoFolder"+i:"",cafeId:cafe};
   });
-  demoDB = { orders, payDay:5 };
+  demoDB = { orders: [], payDay:5 };  // 見本の注文は出さない（2026-12-02 オーナー指示：ややこしいため）
 }
 async function demoCall(fn, args){
   if(!demoDB) demoInit();
