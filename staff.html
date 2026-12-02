@@ -193,7 +193,9 @@ html,body{overflow-x:hidden}
 .job{padding:12px;display:flex;flex-direction:column;gap:10px;text-align:left}
 .job-h{display:flex;gap:10px;align-items:flex-start}
 .job-h .row-main{gap:2px}
-.job .acts{display:flex;gap:8px}
+.job .acts{display:flex;gap:8px;flex-wrap:wrap}
+.job .acts .btn-folder{flex:1 1 100%;height:34px;font-size:12.5px;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
+.job .acts .btn-folder svg{width:15px;height:15px}
 .job .acts .btn{height:38px;font-size:13.5px;padding:0 12px;flex:1}
 .flags{display:flex;gap:6px;flex-wrap:wrap}
 
@@ -621,7 +623,7 @@ function jobCard(o){
       <div class="row-main"><div class="row-t"><span>${esc(o["お名前"])} 様</span></div><div class="row-s">${esc(String(o["注文内容"]||"").split(NL)[0])}</div><div class="row-s">${esc(storeOf(o))}・数量 ${esc(o["数量"])}</div></div>
     </div>
     <div class="flags"><span class="pill">${I.cal.replace('<svg','<svg width="12" height="12"')}納期 ${dueStr(o)?md(dueStr(o)):"未定"}</span>${isLate(o)?`<span class="pill red">超過</span>`:isSoon(o)?`<span class="pill amber">あと${daysLeft(o)}日</span>`:""}${o["担当"]?`<span class="pill">担当 ${esc(o["担当"])}</span>`:""}${s==="製造待ち"&&noPhoto(o)?`<span class="pill amber">写真なし</span>`:""}</div>
-    <div class="acts">${act}</div>
+    <div class="acts">${act}${isLico()&&o.folderId?`<a class="btn btn-folder" href="https://drive.google.com/drive/folders/${esc(o.folderId)}" target="_blank" rel="noopener">${I.folder}写真・データのフォルダを開く</a>`:""}</div>
   </div>`;
 }
 
@@ -893,7 +895,7 @@ function demoInit(){
     const due = st==="入金待ち"||st==="決済待ち" ? "" : ymd(new Date(t + (i%5===1 ? -40 : 28)*864e5 + (i===2? -30*864e5:0)));
     const ph = i%7===3 ? "" : [`完成イメージ https://drive.google.com/file/d/demo${i}a/view`, `印刷用データ https://drive.google.com/file/d/demo${i}b/view`, `写真① https://drive.google.com/file/d/demo${i}c/view`].join(NL);
     return {"注文番号":`2610${pad(31-Math.floor(i/3))}-${pad(i%3+1)}`,"受付日時":t,"受付":cafe?"カフェ":"ネット","カフェ":cafe?cafes[cafe]:"","状態":st,"お名前":n,"フリガナ":"","メール":`demo${i}@example.com`,"電話":`090-0000-${pad(i)}${pad(i)}`,"受取方法":cafe?"店頭で受け取る":(i%2?"配送":"店頭で受け取る"),"郵便番号":cafe?"":"819-0161","住所":cafe||i%2===0?"":"福岡市西区今宿東1丁目",
-      "注文内容":items[i%6],"数量":i%6===4?2:1,"小計":amount,"送料":0,"合計":amount,"写真":ph,"写真受領":ph&&i%5!==0?"はい":"いいえ","納期":due,"担当":i%4===0?"山下":"","メモ":"","お客様のご要望":i%4===1?"文字は少し大きめでお願いします":"","入金日時":"","更新日時":t+36e5,"支払い方法":cafe?"現金（週1振込）":"オンライン決済（カード等）","クーポン":"",items:[],folderId:"",cafeId:cafe};
+      "注文内容":items[i%6],"数量":i%6===4?2:1,"小計":amount,"送料":0,"合計":amount,"写真":ph,"写真受領":ph&&i%5!==0?"はい":"いいえ","納期":due,"担当":i%4===0?"山下":"","メモ":"","お客様のご要望":i%4===1?"文字は少し大きめでお願いします":"","入金日時":"","更新日時":t+36e5,"支払い方法":cafe?"現金（週1振込）":"オンライン決済（カード等）","クーポン":"",items:[],folderId:ph?"demoFolder"+i:"",cafeId:cafe};
   });
   demoDB = { orders, payDay:5 };
 }
