@@ -453,12 +453,20 @@ function paint(c, s, forPrint){
     c.save(); c.translate(t.x * s, t.y * s); c.rotate((t.rot || 0) * Math.PI / 180);
     c.font = `${f.weight || 400} ${t.size * s}px ${f.family}`; c.fillStyle = t.color; c.textAlign = "center"; c.textBaseline = "middle";
     if(t.shadow){ c.shadowColor = "rgba(0,0,0,.35)"; c.shadowBlur = 8 * s; }
-    c.fillText(t.text, 0, 0); c.restore();
+    if(t.vert){   // 縦書き：1文字ずつ下へ並べる（「ー」は90度回す）
+      const chs = [...t.text], lh = t.size * s * 1.08;
+      chs.forEach((ch, k) => { c.save(); c.translate(0, (k - (chs.length - 1) / 2) * lh); if(/[ー−―～〜]/.test(ch)) c.rotate(Math.PI / 2); c.fillText(ch, 0, 0); c.restore(); });
+    } else c.fillText(t.text, 0, 0);
+    c.restore();
   });
   c.restore();
   if(!forPrint){
     if(SH.holes.length){ c.save(); camPath(c, s); c.fillStyle = SH.kind === "board" ? "#f1f0ed" : "rgba(40,40,40,.78)"; c.fill(); c.restore(); }  // カメラの穴・掛ける穴
     c.save(); caseClip(c, s); c.lineWidth = 2; c.strokeStyle = "#e5007f"; c.stroke(); c.restore();  // ケースの線
+    if(SH.kind === "round" && !noFrame){   // ふちから少し内側の線（文字や大切な部分は、この線の内側に入れると安心）
+      const m = PW * .035; c.save(); c.setLineDash([6, 6]); c.lineWidth = 1.2; c.strokeStyle = "rgba(229,0,127,.45)";
+      c.beginPath(); c.roundRect(m * s, m * s, (PW - 2 * m) * s, (PH - 2 * m) * s, Math.max(SH.r - m, 0) * s); c.stroke(); c.restore();
+    }
     // 選んでいるものの枠
     const b = bounds(sel);
     if(!noFrame && !touch) st.texts.forEach((t, i) => {
@@ -473,6 +481,22 @@ function paint(c, s, forPrint){
     if(b && tool !== "" && !noFrame && !touch){ c.save(); c.translate(b.x * s, b.y * s); c.rotate(b.rot * Math.PI / 180); c.setLineDash([6, 4]); c.strokeStyle = "#1f8fff"; c.lineWidth = 1.5; c.strokeRect(-b.w * s / 2, -b.h * s / 2, b.w * s, b.h * s); c.restore(); }
   }
 }
+/* 文字の置き場所：写真の右・左、ケースの上・まんなか・下。ふちとカメラの穴にかからない位置にそろえる */
+function placeText(i, where){
+  const t = st.texts[i], bb = bounds(i); if(!bb) return;
+  const rad = (t.rot || 0) * Math.PI / 180, vw = Math.abs(bb.w * Math.cos(rad)) + Math.abs(bb.h * Math.sin(rad)), vh = Math.abs(bb.w * Math.sin(rad)) + Math.abs(bb.h * Math.cos(rad));   // 倒したあとの見た目の幅・高さ
+  const m = PW * .05, p = cur() || st.photos[st.photos.length - 1];
+  const clampX = x => Math.max(m + vw / 2, Math.min(PW - m - vw / 2, x)), clampY = y => Math.max(m + vh / 2, Math.min(PH - m - vh / 2, y));
+  if((where === "pr" || where === "pl") && p){
+    const hw = Math.abs(p.w * p.scale * Math.cos(p.rot * Math.PI / 180)) / 2 + Math.abs(p.h * p.scale * Math.sin(p.rot * Math.PI / 180)) / 2;
+    t.x = clampX(p.x + (where === "pr" ? 1 : -1) * (hw + vw / 2 + PW * .015)); t.y = clampY(p.y);
+  } else if(where === "top"){ t.x = clampX(PW / 2); t.y = clampY(PH * .1 + vh / 2); }
+  else if(where === "bot"){ t.x = clampX(PW / 2); t.y = clampY(PH - m - vh / 2); }
+  else { t.x = PW / 2; t.y = PH / 2; }
+  // カメラの穴にかかるときは、穴の下へずらす
+  SH.holes.forEach(k => { const a = rectOf({ x: t.x, y: t.y, w: bb.w, h: bb.h, rot: t.rot || 0 }); if(rectsHit(a, k)) t.y = Math.min(PH - m - vh / 2, k.y + k.h + m * .6 + vh / 2); });
+  if((where === "pr" || where === "pl") && !p) toast("先に写真を入れてください");
+}
 function bounds(which){
   if(which === "photo"){ const p = cur(); return p ? { x: p.x, y: p.y, w: p.w * p.scale, h: p.h * p.scale, rot: p.rot } : null; }
   const t = st.texts[which];
@@ -480,11 +504,20 @@ function bounds(which){
   if(typeof which === "number" && t){
     const f = P.fonts.find(x => x.id === t.font) || P.fonts[0];
     ctx.save(); ctx.font = `${f.weight || 400} ${t.size}px ${f.family}`; const w = ctx.measureText(t.text).width; ctx.restore();
+    if(t.vert) return { x: t.x, y: t.y, w: t.size * 1.3, h: Math.max([...t.text].length * t.size * 1.08, 40) + 20, rot: t.rot || 0 };
     return { x: t.x, y: t.y, w: Math.max(w, 40) + 20, h: t.size * 1.3, rot: t.rot || 0 };
   }
   return null;
 }
+function resWarn(){   // 選んでいる写真が、印刷するとぼやけそうなときの警告
+  const el = document.getElementById("resWarn"); if(!el) return; const p = cur(), r = p ? photoRatio(p) : null;
+  if(r == null){ el.textContent = ""; return; }
+  if(r < .3){ el.textContent = "⚠ この写真は大きく引きのばされていて、印刷するとぼやけます。小さくするか、大きい写真を選んでください。"; el.style.color = "#d4262c"; }
+  else if(r < .5){ el.textContent = "写真が少し引きのばされています。細かい部分がぼやけるかもしれません。"; el.style.color = "#8a6a00"; }
+  else { el.textContent = "✔ 写真の大きさは十分です"; el.style.color = "#1a7f4b"; }
+}
 function draw(){
+  resWarn();
   { const h = document.getElementById("sampleHint"); if(h) h.hidden = !st.texts.some(t => t.sample && !t.stk); }
   ctx.clearRect(0, 0, cv.width, cv.height);
   if(!st.photos.length){ // 写真がないときの案内
@@ -981,7 +1014,7 @@ function renderPanel(){
       <p class="help">AIで作った柄やイラストも、ここから入れられます。</p>
       <p class="help">写真は${MAX_PHOTOS}枚まで入れられます（いま${st.photos.length}枚）。入れた順に 写真①・②・③ になり、あとから入れた写真ほど上に重なります。</p>
       ${st.photos.length > 1 ? `<p class="help" style="margin:0;font-weight:700">入れ替え・編集する写真を選ぶ</p><div class="layers">${st.photos.map((x, i) => `<div class="lrow"><button type="button" data-ph="${x.id}" aria-pressed="${p && x.id === p.id}">写真${NUM(i)}${i === st.photos.length - 1 ? "（いちばん上）" : i === 0 ? "（いちばん下）" : ""}</button><button type="button" class="mvb" data-mvp="${x.id}" data-d="1" aria-label="上へ" ${i === st.photos.length - 1 ? "disabled" : ""}>▲</button><button type="button" class="mvb" data-mvp="${x.id}" data-d="-1" aria-label="下へ" ${i === 0 ? "disabled" : ""}>▼</button></div>`).reverse().join("")}</div><p class="help" style="margin:0;font-size:12px">▲▼で、重なる順番（上下）を入れ替えられます。上にある写真ほど手前に見えます。</p>` : ""}
-      ${p ? `<p class="state" id="photoState">${esc(photoStateText())}</p>
+      ${p ? `<p class="state" id="photoState">${esc(photoStateText())}</p><p class="state" id="resWarn" aria-live="polite"></p>
       <h2 style="font-size:13px">選んでいる写真：写真${idx + 1}</h2>
       <div class="row"><label for="sc">大きさ</label><input type="range" id="sc" min="5" max="400" value="${Math.round(p.scale * 100)}"></div>
       <div class="row"><label for="rt">回転</label><input type="range" id="rt" min="-180" max="180" value="${Math.round(p.rot)}"></div>
@@ -1049,6 +1082,15 @@ function renderPanel(){
         <label for="tcFree">ほかの色を自由に選ぶ</label><input type="color" id="tcFree" class="free" value="${t.color}"></div>
       <div class="row"><label for="ts">大きさ</label><input type="range" id="ts" min="40" max="320" value="${t.size}"></div>
       <div class="row"><label for="tr">回転</label><input type="range" id="tr" min="-90" max="90" value="${t.rot || 0}"></div>
+      <div class="row"><label>文字の向き</label><div class="btns" id="tdir">
+        <button type="button" class="tile" data-dir="h" aria-pressed="${!t.vert && !(t.rot)}">横書き</button>
+        <button type="button" class="tile" data-dir="r90" aria-pressed="${!t.vert && t.rot === 90}">縦向き（右へ倒す）</button>
+        <button type="button" class="tile" data-dir="l90" aria-pressed="${!t.vert && t.rot === -90}">縦向き（左へ倒す）</button>
+        <button type="button" class="tile" data-dir="v" aria-pressed="${!!t.vert}">縦書き（1文字ずつ下へ）</button></div>
+        <p class="help">ケースは縦長です。「縦向き」は、文字をケースの長いほうにそって倒します。</p></div>
+      <div class="row"><label>置き場所</label><div class="btns" id="tplace">
+        <button type="button" class="tile" data-pl="pr">写真の右がわへ</button><button type="button" class="tile" data-pl="pl">写真の左がわへ</button>
+        <button type="button" class="tile" data-pl="top">ケースの上</button><button type="button" class="tile" data-pl="mid">まんなか</button><button type="button" class="tile" data-pl="bot">ケースの下</button></div></div>
       <label class="check"><input type="checkbox" id="tsh" ${t.shadow ? "checked" : ""}> 影をつける（写真の上で読みやすく）</label>
       <div class="btns"><button type="button" id="tdel" class="danger">この文字を消す</button></div>
       <p class="help">文字は指やマウスでドラッグして動かせます。</p>` : `<p class="help">お名前や日付、短いメッセージを入れられます（入れなくても作れます）。</p>`}`;
@@ -1070,6 +1112,10 @@ function renderPanel(){
       ts.onpointerdown = tr.onpointerdown = () => push();
       ts.oninput = () => { st.texts[i].size = +ts.value; draw(); };
       tr.oninput = () => { st.texts[i].rot = +tr.value; draw(); };
+      panel.querySelectorAll("#tdir [data-dir]").forEach(b => b.onclick = () => {
+        push(); const d = b.dataset.dir, tt = st.texts[i]; tt.vert = d === "v"; tt.rot = d === "r90" ? 90 : d === "l90" ? -90 : 0; draw(); renderPanel();
+      });
+      panel.querySelectorAll("#tplace [data-pl]").forEach(b => b.onclick = () => { push(); placeText(i, b.dataset.pl); draw(); });
       panel.querySelector("#tsh").onchange = e => { push(); st.texts[i].shadow = e.target.checked; draw(); };
       panel.querySelector("#tdel").onclick = () => { push(); st.texts.splice(i, 1); sel = cur() ? "photo" : null; draw(); renderPanel(); };
     }
@@ -1159,6 +1205,34 @@ function renderPanel(){
 }
 function syncSliders(){ const sc = document.getElementById("sc"), rt = document.getElementById("rt"); if(sc && cur()){ sc.value = Math.round(cur().scale * 100); rt.value = Math.round(cur().rot); } }
 
+/* ===== 注文前のチェック（写真のぼやけ・カメラの穴・ふち・文字の読み取り） =====
+   lv："red"＝直したほうがよい（確認のチェックが必要）、"warn"＝注意 */
+function rectOf(b){   // 倒した文字・写真の、見た目の外枠（x1,y1,x2,y2）
+  const rad = (b.rot || 0) * Math.PI / 180, w = Math.abs(b.w * Math.cos(rad)) + Math.abs(b.h * Math.sin(rad)), h = Math.abs(b.w * Math.sin(rad)) + Math.abs(b.h * Math.cos(rad));
+  return { x1: b.x - w / 2, y1: b.y - h / 2, x2: b.x + w / 2, y2: b.y + h / 2 };
+}
+const rectsHit = (a, k) => a.x1 < k.x + k.w && a.x2 > k.x && a.y1 < k.y + k.h && a.y2 > k.y;
+function photoRatio(p){ const m = media[p.id]; if(!m || !m.img) return null; const w = p.w * p.scale; return w ? (m.img.naturalWidth || m.img.width) / w : null; }   // 写真1ドットあたり、印刷の何ドットか
+function designChecks(){
+  const out = [], margin = PW * .03;
+  st.photos.forEach((p, i) => {
+    const r = photoRatio(p); if(r == null) return;
+    if(r < .3) out.push({ lv: "red", msg: `写真${NUM(i)}は、大きく引きのばされていて、印刷するとぼやけます。小さくするか、もっと大きい写真を選んでください。` });
+    else if(r < .5) out.push({ lv: "warn", msg: `写真${NUM(i)}は、少し引きのばされていて、細かい部分がぼやけるかもしれません。` });
+  });
+  st.texts.forEach((t, i) => {
+    const name = t.stk ? "スタンプ" : "文字「" + (t.text || "（空）") + "」", b = bounds(i); if(!b) return;
+    if(!t.stk && !String(t.text || "").trim()){ out.push({ lv: "red", msg: "空の文字が入っています。文字を入れるか、消してください。" }); return; }
+    const a = rectOf(b);
+    if(SH.holes.some(k => rectsHit(a, k))) out.push({ lv: "red", msg: `${name}が、カメラの穴にかかっています（穴の部分は印刷されません）。` });
+    if(a.x1 < margin || a.y1 < margin || a.x2 > PW - margin || a.y2 > PH - margin) out.push({ lv: a.x1 < 0 || a.y1 < 0 || a.x2 > PW || a.y2 > PH ? "red" : "warn", msg: `${name}が、ケースのふちに近い（はみ出している）ので、切れることがあります。` });
+  });
+  return out;
+}
+window.addEventListener("beforeunload", e => { if(dirty && !leaving){ e.preventDefault(); e.returnValue = ""; } });   // 保存前に閉じようとしたら確認
+let leaving = false;
+const retry = async (fn, n = 2) => { let err; for(let k = 0; k <= n; k++){ try{ return await fn(); }catch(e){ err = e; await new Promise(r => setTimeout(r, 700 * (k + 1))); } } throw err; };   // 通信が一時的に失敗しても、自動でやり直す
+
 /* ===== デザインの確認 → カートへ ===== */
 let sampleOk = false;
 document.getElementById("sampleEdit").onclick = () => {
@@ -1189,10 +1263,12 @@ document.getElementById("confirmBtn").onclick = () => {
   const lc = look.getContext("2d"); lc.fillStyle = "#ffffff"; lc.fillRect(0, 0, look.width, look.height); paint(lc, .6, false); noFrame = false;
   const lookData = look.toDataURL("image/jpeg", .9);
   const host = document.getElementById("modalHost");
+  const chk = designChecks(), reds = chk.filter(x => x.lv === "red");
+  const chkHtml = chk.length ? `<div class="chk" role="alert" style="border:2px solid ${reds.length ? "#d4262c" : "#d9a400"};border-radius:10px;padding:10px 12px;margin:8px 0;background:${reds.length ? "#fff1f1" : "#fff9e6"}"><b style="color:${reds.length ? "#d4262c" : "#8a6a00"}">${reds.length ? "⚠ 直したほうがよい点があります" : "ご確認ください"}</b><ul style="margin:6px 0 0 18px;padding:0;font-size:13px;line-height:1.7">${chk.map(x => `<li style="color:${x.lv === "red" ? "#d4262c" : "#6b5300"}">${esc(x.msg)}</li>`).join("")}</ul>${reds.length ? `<label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-size:13px"><input type="checkbox" id="okRed"> 上の点を確認しました。このまま注文します</label>` : ""}</div>` : `<p class="help" style="color:#1a7f4b">✔ 写真・文字・カメラの穴のチェック：問題は見つかりませんでした</p>`;
   host.innerHTML = `<div class="modal" id="md"><div class="box">
     <img src="${thumb}" alt="できあがりイメージ">
-    <div><h2>デザインの確認</h2>
-      <dl><dt>商品</dt><dd>${esc(PR.name)}</dd>${PR.optionLabel ? `<dt>${esc(PR.optionLabel)}</dt><dd>${esc(optLabel)}</dd>` : ""}${CC ? `<dt>ケースの色</dt><dd>${esc(CC.label)}</dd>` : ""}<dt>数量</dt><dd>${qty}個</dd>
+    <div><h2>デザインの確認</h2>${chkHtml}
+      <dl><dt>商品</dt><dd>${esc(PR.name)}</dd>${PR.optionLabel ? `<dt>${esc(PR.optionLabel)}</dt><dd><b>${esc(optLabel)}</b> <span class="help" style="display:inline">（この機種で合っていますか？）</span></dd>` : ""}${CC ? `<dt>ケースの色</dt><dd>${esc(CC.label)}</dd>` : ""}<dt>数量</dt><dd>${qty}個</dd>
       <dt>文字</dt><dd>${st.texts.some(t => !t.stk) ? st.texts.filter(t => !t.stk).map(t => esc(t.text)).join("／") : "なし"}</dd><dt>スタンプ</dt><dd>${st.texts.filter(t => t.stk).length}個</dd><dt>写真</dt><dd>${st.photos.length}枚（${st.photos.map((_, i) => NUM(i)).join("")}）</dd><dt>背景透過</dt><dd>${cut ? "あり" : "なし"}</dd>
       <dt>金額</dt><dd><b>${yen(unit * qty)}</b>（税込）</dd></dl>
       <p class="help">画面の色と実際の仕上がりは少し異なることがあります。${PR.kind === "phone" ? "カメラの穴の部分は印刷されません。" : esc(PR.note || "")}</p>
@@ -1200,13 +1276,17 @@ document.getElementById("confirmBtn").onclick = () => {
       <div class="act"><button class="btn" type="button" id="toCart">この内容でカートに入れる</button><button class="btn btn-line" type="button" id="back">デザインを直す</button></div>
       <p class="state" id="mdState"></p></div></div></div>`;
   host.querySelector("#back").onclick = () => host.innerHTML = "";
-  host.querySelector("#toCart").onclick = async e => {
-    e.target.disabled = true; document.getElementById("mdState").textContent = "できあがり画像を送っています…";
+  const okRed = host.querySelector("#okRed"), tc = host.querySelector("#toCart");
+  if(okRed){ tc.disabled = true; okRed.onchange = () => { tc.disabled = !okRed.checked; }; }   // 直したほうがよい点があるときは、確認のチェックがないと進めない
+  let sending = false;   // 二重送信の防止
+  tc.onclick = async e => {
+    if(sending) return; sending = true;
+    e.target.disabled = true; document.getElementById("mdState").textContent = "できあがり画像を送っています…（そのままお待ちください）";
     try{
-      const [r, rl] = await Promise.all([
+      const [r, rl] = await retry(() => Promise.all([
         api({ action: "uploadPhoto", sid: DSID, name: png ? "design.png" : "design.jpg", mime: png ? "image/png" : "image/jpeg", data: full.split(",")[1] }),
         api({ action: "uploadPhoto", sid: DSID, name: "preview.jpg", data: lookData.split(",")[1] })
-      ]);
+      ]));
       await saveMy().catch(() => {});   // カートに入れたデザインは、マイデザインにも残す（あとでカートから開き直して直せる）
       const cart = getCart(), fromKey = qs.get("fromCart"), at = fromKey ? cart.findIndex(x => x.key === fromKey) : -1;
       const newKey = Date.now().toString(36), editUrl = myId ? "design.html?" + new URLSearchParams(Object.assign(Object.fromEntries(qs), { my: myId, fromCart: newKey })).toString() : "";
@@ -1215,8 +1295,12 @@ document.getElementById("confirmBtn").onclick = () => {
         color: st.texts.filter(t => !t.stk).map(t => colorName(t.color)).join("／") });
       if(at >= 0){ const it = cart.pop(); cart[at] = it; }   // カートから開き直して直した場合は、もとの行と入れ替える
       setCart(cart);
-      location.href = "cart.html?added=1";
-    }catch(err){ document.getElementById("mdState").textContent = err.message; e.target.disabled = false; }
+      leaving = true; location.href = "cart.html?added=1";
+    }catch(err){
+      sending = false; const net = err instanceof TypeError || /通信|fetch|network/i.test(err.message || "");
+      document.getElementById("mdState").textContent = (net ? "通信できませんでした。電波のよい場所で、もう一度ボタンを押してください。（デザインは消えていません）" : (err.message || "うまくいきませんでした。もう一度お試しください。"));
+      e.target.disabled = false; e.target.textContent = "もう一度送る";
+    }
   };
 };
 

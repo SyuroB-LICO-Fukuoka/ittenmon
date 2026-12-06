@@ -302,6 +302,8 @@ html,body{overflow-x:hidden}
 <div id="layer"></div>
 <div id="toast"></div>
 <script src="js/config.js?v=1125a"></script>
+<script src="js/models.js?v=1206a"></script>
+<script src="js/printdata.js?v=1206a"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
 <script>
 "use strict";
@@ -442,7 +444,7 @@ function tabs(){
     ? [["home","ホーム",I.home],["orders","注文",I.orders],["factory","製造",I.factory],["stores","店舗",I.store],["more","その他",I.more]]
     : [["home","ホーム",I.home],["orders","注文",I.orders],["pay","お振込み",I.yen],["more","その他",I.more]];
 }
-const TITLES = { home:"ホーム", orders:"注文", factory:"製造", stores:"店舗", pay:"お振込み", more:"その他", stats:"アクセス分析", qr:"QRコード" };
+const TITLES = { home:"ホーム", orders:"注文", factory:"製造", stores:"店舗", pay:"お振込み", more:"その他", stats:"アクセス分析", qr:"QRコード", print:"印刷用データ" };
 function shell(){
   const t = tabs();
   const badgeOf = v => v==="factory" ? app.orders.filter(o=>o["状態"]==="製造待ち").length : v==="pay" ? app.orders.filter(o=>o["状態"]==="入金待ち").length : v==="home" && !isLico() ? app.orders.filter(o=>o["状態"]==="お渡し・発送待ち").length : 0;
@@ -466,7 +468,7 @@ function shell(){
   <nav class="tabbar" style="--n:${t.length}" aria-label="タブ">${t.map(([v,l,ic])=>`<button data-nav="${v}" ${navCur(v)}>${ic}<span>${l}</span><span class="badge" data-n="${badgeOf(v)}">${badgeOf(v)}</span></button>`).join("")}</nav>`;
   $("#reloadBtn").onclick = () => { reload(); if(app.view==="stats") loadStats(true); };
 }
-const navCur = v => (app.view===v || (v==="more" && ["stats","qr"].includes(app.view))) ? 'aria-current="page"' : "";
+const navCur = v => (app.view===v || (v==="more" && ["stats","qr","print"].includes(app.view))) ? 'aria-current="page"' : "";
 function go(v){ app.view = v; render(); window.scrollTo({top:0}); if(v==="stats") loadStats(); }
 function render(){
   if(!app.role) return;
@@ -474,7 +476,7 @@ function render(){
   const t = app.loaded ? `${hm(app.loaded)} 更新` : "";
   $("#upd").textContent = t ? "・" + t : ""; $("#updSide").textContent = t ? "最終更新 " + hm(app.loaded) : "";
   document.title = (TITLES[app.view]||"") + " | ITTENMON Partner";
-  const V = { home: isLico()?viewHqHome:viewCafeHome, orders:viewOrders, factory:viewFactory, stores:viewStores, pay:viewPay, more:viewMore, stats:viewStats, qr:viewQR }[app.view] || viewHqHome;
+  const V = { home: isLico()?viewHqHome:viewCafeHome, orders:viewOrders, factory:viewFactory, stores:viewStores, pay:viewPay, more:viewMore, stats:viewStats, qr:viewQR, print:viewPrint }[app.view] || viewHqHome;
   $("#view").innerHTML = V();
   afterRender();
 }
@@ -677,6 +679,7 @@ function viewPay(){
    ============================================================ */
 function viewMore(){
   const items = isLico() ? [
+    ["print", "印刷用データ", "3Dプリンター用のデータを、注文ごと・まとめて（ZIP）で保存する", I.download, "#0f766e"],
     ["stats", "アクセス分析", "ショップのどのページが見られているか", I.chart, "#2563eb"],
     ["qr", "QRコード", "ネットショップ・各加盟店のQR（印刷用）", I.qr, "#0e7c6b"],
     ["link:shop", "お客様の注文画面", "ショップを開く", I.bag, "#b45309"],
@@ -712,6 +715,70 @@ function viewQR(){
 function drawQR(){
   const make = () => (app._qr||[]).forEach(([,u],i)=>{ const el = document.getElementById("qr"+i); if(el && !el.firstChild) new QRCode(el, { text:u||"", width:336, height:336, correctLevel: QRCode.CorrectLevel.M }); });
   if(window.QRCode) make(); else { const t = setInterval(()=>{ if(window.QRCode){ clearInterval(t); make(); } }, 150); }
+}
+
+/* ============================================================
+   印刷用データ（3Dプリンターで印刷するためのデータの保存）
+   ・ケースの形（角の丸み・カメラの穴）に切り抜いた透明PNG／元のまま
+   ・注文ごと、またはまとめてZIP。ファイル名＝注文番号_機種_お名前
+   ※ブラウザの中で作ります。GAS側の adminFile（2026-12 追加）のデプロイが必要。未デプロイのときは「元のまま」だけ、Driveの直リンクから保存します
+   ============================================================ */
+const printFile = o => photos(o).find(p => p.label.includes("印刷用データ"));
+const printModel = o => window.LICO_PRINT ? LICO_PRINT.modelOf(o["注文内容"]) : null;
+const printInfo = o => { const m = printModel(o); return "機種：" + (m ? m.n : "（機種を判別できませんでした。形の切り抜きは角だけになります）") + "／" + String(o["注文内容"]||"").replace(/\s+/g," ").slice(0,60); };
+const printName = (o, ext) => LICO_PRINT.safe(o["注文番号"] + "_" + ((printModel(o)||{}).n || "商品") + "_" + (o["お名前"]||"")) + "_印刷用." + ext;
+async function fetchPrintFile(o){
+  const pf = printFile(o); if(!pf) throw new Error("印刷用データがありません");
+  const r = await call("adminFile", o["注文番号"], pf.id).catch(e => { throw new Error(/不明な操作/.test(e.message||"") ? "GASの更新（adminFile）が、まだ反映されていません。「元のまま」で、Driveから保存してください" : e.message); });
+  return { blob: new Blob([LICO_PRINT.b64ToU8(r.data)], { type: r.mime || "image/png" }), mime: r.mime || "image/png" };
+}
+async function printOne(no, mode, btn){
+  const o = app.orders.find(x=>x["注文番号"]===no); if(!o) return;
+  if(mode==="orig"){ const pf = printFile(o); if(!pf){ toast("印刷用データがありません", true); return; } window.open("https://drive.google.com/uc?export=download&id=" + encodeURIComponent(pf.id), "_blank", "noopener"); return; }
+  const old = btn && btn.innerHTML; if(btn){ btn.disabled = true; btn.textContent = "作っています…"; }
+  try{
+    const f = await fetchPrintFile(o);
+    const blob = await LICO_PRINT.maskToCase(f.blob, printModel(o));
+    LICO_PRINT.saveBlob(blob, printName(o, "png")); toast("保存しました（" + printName(o, "png") + "）");
+  }catch(e){ toast(e.message || "うまくいきませんでした", true); }
+  finally{ if(btn){ btn.disabled = false; btn.innerHTML = old; } }
+}
+async function printZip(btn){
+  const picks = [...document.querySelectorAll("#printList input[type=checkbox]:checked")].map(x=>x.value);
+  if(!picks.length){ toast("注文を選んでください", true); return; }
+  const mode = (document.querySelector("input[name=pmode]:checked")||{}).value || "mask";
+  const st = $("#printState"), old = btn.textContent; btn.disabled = true;
+  const files = []; let fail = 0;
+  for(let i = 0; i < picks.length; i++){
+    const o = app.orders.find(x=>x["注文番号"]===picks[i]); if(!o) continue;
+    st.textContent = `${i+1}／${picks.length}件を作っています…（${picks[i]}）`;
+    try{
+      const f = await fetchPrintFile(o);
+      let blob = f.blob, ext = /png/.test(f.mime) ? "png" : "jpg";
+      if(mode==="mask"){ blob = await LICO_PRINT.maskToCase(f.blob, printModel(o)); ext = "png"; }
+      files.push({ name: printName(o, ext), data: await LICO_PRINT.toU8(blob) });
+    }catch(e){ fail++; st.textContent = "うまくいかなかった注文があります：" + picks[i] + "（" + (e.message||"") + "）"; if(/GASの更新/.test(e.message||"")){ break; } }
+  }
+  btn.disabled = false; btn.textContent = old;
+  if(!files.length){ toast("保存できるデータがありませんでした", true); return; }
+  const d = new Date(), stamp = d.getFullYear() + String(d.getMonth()+1).padStart(2,"0") + String(d.getDate()).padStart(2,"0");
+  LICO_PRINT.saveBlob(LICO_PRINT.makeZip(files), "ITTENMON_印刷用データ_" + stamp + "_" + files.length + "件.zip");
+  st.textContent = files.length + "件を保存しました" + (fail ? "（" + fail + "件は保存できませんでした）" : "");
+  toast(files.length + "件をZIPで保存しました");
+}
+function viewPrint(){
+  const list = app.orders.filter(o => isLico() && printFile(o) && !["キャンセル","決済待ち","完了"].includes(o["状態"]))
+    .sort((a,b) => (toDate(a["受付日時"])||0) - (toDate(b["受付日時"])||0));
+  return `<button class="btn" data-nav="more" style="align-self:flex-start">← 戻る</button>
+  <div class="card card-pad" style="display:flex;flex-direction:column;gap:12px">
+    <b>印刷用データを、まとめて保存</b>
+    <p class="muted small" style="margin:0">製造に回す注文を選んで、ZIPで保存できます。ファイル名は「注文番号_機種_お名前_印刷用」です。</p>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:14px"><label><input type="radio" name="pmode" value="mask" checked> ケースの形に切り抜く（透明PNG）</label><label><input type="radio" name="pmode" value="orig"> 元のまま</label></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" type="button" data-pzip>${I.download}選んだ注文をZIPで保存</button><button class="btn" type="button" data-pall="1">すべて選ぶ</button><button class="btn" type="button" data-pall="0">選びなおす</button></div>
+    <p class="small" id="printState" aria-live="polite" style="margin:0"></p>
+  </div>
+  <div class="card list" id="printList">${list.length ? list.map(o => { const no = o["注文番号"], on = ["製造待ち","製作中"].includes(o["状態"]);
+    return `<div class="row-o" style="display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line,#eee)"><input type="checkbox" value="${esc(no)}" ${on?"checked":""} aria-label="${esc(no)}を選ぶ"><div style="flex:1;min-width:0"><b>${esc(no)}</b>　${esc(o["お名前"])} 様<div class="muted small">${esc(printInfo(o))}　／　${esc(o["状態"])}</div></div><button class="btn" type="button" data-pdl="${esc(no)}" data-mode="mask">保存</button></div>`; }).join("") : emptyState("印刷用データのある注文はありません","製造待ち・製作中の注文がここに出ます")}</div>`;
 }
 
 /* アクセス分析 */
@@ -775,6 +842,11 @@ function openOrder(no){
       </dl></div></div>
       <div class="group"><div class="group-h">お客様</div><div class="group-b" style="display:flex;flex-direction:column;gap:12px"><dl class="kv"><dt>お名前</dt><dd>${esc(o["お名前"])}${o["フリガナ"]?`（${esc(o["フリガナ"])}）`:""}</dd><dt>電話</dt><dd class="num">${esc(o["電話"])||"—"}</dd><dt>メール</dt><dd>${esc(o["メール"])||"—"}</dd></dl>
         <div class="contact">${tel?`<a class="btn" href="tel:${esc(tel)}">${I.phone}電話する</a>`:""}${o["メール"]?`<a class="btn" href="mailto:${esc(o["メール"])}">${I.mail}メール</a>`:""}${isLico()&&o.folderId?`<a class="btn" href="https://drive.google.com/drive/folders/${esc(o.folderId)}" target="_blank" rel="noopener">${I.folder}データ</a>`:""}</div></div></div>
+      ${isLico()&&printFile(o)?`<div class="group"><div class="group-h">印刷用データ（3Dプリンター用）</div><div class="group-b" style="display:flex;flex-direction:column;gap:10px">
+        <p class="muted small" style="margin:0">${esc(printInfo(o))}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" type="button" data-pdl="${esc(no)}" data-mode="mask">${I.download}ケースの形に切り抜いた版（透明PNG）</button>
+        <button class="btn" type="button" data-pdl="${esc(no)}" data-mode="orig">${I.download}元のまま</button></div>
+        <p class="muted small" style="margin:0">取り込むときは、ケースの外形に合わせて大きさを合わせてください。カメラの穴と角は、透明になります。</p></div></div>`:""}
       ${isLico()?`<form class="group" id="editForm"><div class="group-h">製造の管理</div><div class="group-b" style="display:flex;flex-direction:column;gap:12px">
         <div class="grid2"><div class="field"><label for="e-st">状態</label><select class="select" id="e-st">${ALL.map(x=>`<option ${x===s?"selected":""}>${x}</option>`).join("")}</select></div>
         <div class="field"><label for="e-due">納期</label><input class="input" type="date" id="e-due" value="${esc(dueStr(o))}"></div></div>
@@ -826,7 +898,7 @@ function logout(){ if(!confirm("この端末からログアウトしますか？
    操作（クリック）
    ============================================================ */
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-nav],[data-open],[data-adv],[data-recv],[data-filter],[data-store],[data-paystore],[data-more],[data-close],[data-period],[data-clear-store],#scrim");
+  const t = e.target.closest("[data-nav],[data-open],[data-adv],[data-recv],[data-filter],[data-store],[data-paystore],[data-more],[data-close],[data-period],[data-clear-store],[data-pdl],[data-pzip],[data-pall],#scrim");
   if(!t) return;
   if(t.id==="scrim"){ if(e.target.id==="scrim") closeLayer(); return; }
   if(t.dataset.close!==undefined){ closeLayer(); return; }
@@ -836,7 +908,10 @@ document.addEventListener("click", e => {
   if(t.dataset.store){ app.storeSel = t.dataset.store; app.filter = "all"; go("orders"); return; }
   if(t.dataset.clearStore!==undefined){ app.storeSel=""; render(); return; }
   if(t.dataset.period){ app.period = t.dataset.period; render(); return; }
-  if(t.dataset.more){ ({ stats:()=>go("stats"), qr:()=>go("qr"), install:openInstall, help:openHelp, logout:logout,
+  if(t.dataset.pdl!==undefined){ printOne(t.dataset.pdl, t.dataset.mode||"mask", t); return; }
+  if(t.dataset.pall!==undefined){ const on = t.dataset.pall==="1"; document.querySelectorAll("#printList input[type=checkbox]").forEach(x=>x.checked=on); return; }
+  if(t.dataset.pzip!==undefined){ printZip(t); return; }
+  if(t.dataset.more){ ({ stats:()=>go("stats"), qr:()=>go("qr"), print:()=>go("print"), install:openInstall, help:openHelp, logout:logout,
     sound:()=>{ const on = !soundOn(); try{ localStorage.setItem("ittenmon-sound", on ? "on" : "off"); }catch(_){} if(on) announce(1); toast(on ? "音声のお知らせをONにしました" : "音声のお知らせをOFFにしました"); render(); } })[t.dataset.more]?.(); return; }
   if(t.dataset.adv){ const no = t.dataset.adv, o = app.orders.find(x=>x["注文番号"]===no);
     if(!isLico() && !confirm(`${o?o["お名前"]+" 様の注文を":""}お渡し済みにしますか？`)) return;
