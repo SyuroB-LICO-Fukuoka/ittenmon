@@ -348,7 +348,8 @@ const noPhoto = o => o["写真受領"] !== "はい";
 const storeOf = o => o["受付"] === "カフェ" ? (o["カフェ"] || "カフェ") : "ネットショップ";
 const payLabel = o => { const p = String(o["支払い方法"]||""); if(p.includes("クーポン")) return "クーポン"; if(p.includes("現金") || (!p && o["受付"]==="カフェ")) return "店頭現金"; return o["状態"]==="決済待ち" ? "カード（未払い）" : "カード払い済み"; };
 const photos = o => String(o["写真"]||"").split(NL).map((line,i)=>{ const id=(line.match(/\/d\/([^/]+)/)||[])[1]; const label=line.split(" http")[0]; return id ? {id, label: label && !label.startsWith("http") ? label : "画像"+(i+1)} : null; }).filter(Boolean);
-const mainPhoto = o => { const ps = photos(o); return ps.find(p=>p.label.includes("完成イメージ")) || ps[0]; };
+const isLook = l => /完成イメージ|完成版/.test(l);
+const mainPhoto = o => { const ps = photos(o); return ps.find(p=>isLook(p.label)) || ps[0]; };
 const thumbUrl = (id, w=200) => DEMO ? `data:image/svg+xml;utf8,${encodeURIComponent(demoArt(id))}` : `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
 const store = { get(k){ try{ return localStorage.getItem(k) || sessionStorage.getItem(k) || ""; }catch(_){ return ""; } }, set(k,v,keep){ try{ (keep?localStorage:sessionStorage).setItem(k,v); }catch(_){} }, del(k){ try{ localStorage.removeItem(k); sessionStorage.removeItem(k); }catch(_){} } };
 const I = {
@@ -723,7 +724,7 @@ function drawQR(){
    ・注文ごと、またはまとめてZIP。ファイル名＝注文番号_機種_お名前
    ※ブラウザの中で作ります。GAS側の adminFile（2026-12 追加）のデプロイが必要。未デプロイのときは「元のまま」だけ、Driveの直リンクから保存します
    ============================================================ */
-const printFile = o => photos(o).find(p => p.label.includes("印刷用データ"));
+const printFile = o => photos(o).find(p => /印刷用(データ)?$/.test(p.label));
 const printModel = o => window.LICO_PRINT ? LICO_PRINT.modelOf(o["注文内容"]) : null;
 const printInfo = o => { const m = printModel(o); return "機種：" + (m ? m.n : "（機種を判別できませんでした。形の切り抜きは角だけになります）") + "／" + String(o["注文内容"]||"").replace(/\s+/g," ").slice(0,60); };
 const printName = (o, ext) => LICO_PRINT.safe(o["注文番号"] + "_" + ((printModel(o)||{}).n || "商品") + "_" + (o["お名前"]||"")) + "_印刷用." + ext;
@@ -832,7 +833,7 @@ function openOrder(no){
     <div class="sheet-h"><h3>${esc(o["お名前"])} 様<div class="small muted" style="font-weight:500">${esc(no)}・${md(o["受付日時"])} ${hm(o["受付日時"])} 受付</div></h3><span class="pill ${meta.c}"><i></i>${esc(isLico()?s:meta.cafe||s)}</span><button class="close" data-close aria-label="閉じる">${I.x}</button></div>
     <div class="sheet-b">
       ${idx>=0?`<div class="steps">${steps}</div>`:""}
-      ${ps.length?`<div class="gallery">${ps.map(p=>`<a class="${p.label.includes("完成イメージ")?"main":""}" href="https://drive.google.com/file/d/${p.id}/view" target="_blank" rel="noopener"><img src="${thumbUrl(p.id,400)}" alt="${esc(p.label)}" loading="lazy">${esc(p.label.replace("印刷用データ","印刷用"))}</a>`).join("")}</div>`:`<div class="pill amber" style="align-self:flex-start">画像がまだありません</div>`}
+      ${ps.length?`<div class="gallery">${ps.map(p=>`<a class="${isLook(p.label)?"main":""}" href="https://drive.google.com/file/d/${p.id}/view" target="_blank" rel="noopener"><img src="${thumbUrl(p.id,400)}" alt="${esc(p.label)}" loading="lazy">${esc(p.label.replace("印刷用データ","印刷用"))}</a>`).join("")}</div>`:`<div class="pill amber" style="align-self:flex-start">画像がまだありません</div>`}
       <div class="group"><div class="group-h">注文内容</div><div class="group-b"><dl class="kv">
         <dt>商品</dt><dd>${esc(o["注文内容"])}</dd><dt>金額</dt><dd class="num"><b>${yen(o["合計"])}</b> <span class="muted small">（小計 ${yen(o["小計"])}・送料 ${yen(o["送料"])}）</span></dd>
         <dt>お支払い</dt><dd>${esc(payLabel(o))}${o["クーポン"]?`（${esc(o["クーポン"])}）`:""}</dd><dt>受付</dt><dd>${esc(storeOf(o))}</dd>

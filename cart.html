@@ -172,7 +172,7 @@
     try{
       const cart = getCart();
       const r = await api({ action:"createOrder", mode: cafe?"cafe":"online", cafeId: cafeId(),
-        items: cart.map(i=>({productId:i.productId||"phone", variant:i.variant||"", model:optionText(i)||product(i.productId||"phone").short, fileId:i.fileId, fileIds:i.fileIds||[i.fileId], designFileId:i.designFileId, previewFileId:i.previewFileId||"", text:i.text, font:i.font, color:i.color, qty:i.qty})),
+        items: cart.map(i=>({productId:i.productId||"phone", variant:i.variant||"", model:optionText(i)||product(i.productId||"phone").short, fileId:i.fileId, fileIds:i.fileIds||[i.fileId], designFileId:i.designFileId, previewFileId:i.previewFileId||"", bgFileId:i.bgFileId||"", photoLayerFileId:i.photoLayerFileId||"", textFileId:i.textFileId||"", stampFileId:i.stampFileId||"", text:i.text, font:i.font, color:i.color, qty:i.qty})),
         customer: {name:f.name, kana:f.kana, tel:f.tel, email:f.email, zip:f.zip, address:f.address, note:f.note},
         delivery: f.delivery, payMethod: f.pay, coupon: f.coupon, gallery: f.gallery });
       try{ localStorage.setItem("ittenmon-last-tel4", String(f.tel).replace(/\D/g, "").slice(-4)); localStorage.setItem("ittenmon-last-order", r.orderNo); }catch(_){}

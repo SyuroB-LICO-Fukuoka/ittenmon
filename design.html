@@ -413,15 +413,16 @@ function scallop(c, n, r0, sx, sy){
 function caseClip(c, s){ shapePath(c, SH, s); }
 function camPath(c, s){ c.beginPath(); SH.holes.forEach(k => c.roundRect(k.x * s, k.y * s, k.w * s, k.h * s, Math.min(k.r, k.w / 2, k.h / 2) * s)); }
 let noFrame = false;   // 保存用の画像には、選択中の枠を入れない
-function paint(c, s, forPrint){
+function paint(c, s, forPrint, only){   // only："bg"・"photo"・"text"・"stamp" を指定すると、その部分だけを描く（注文データの分割保存用）
   c.save(); caseClip(c, s); c.clip();
-  if(st.bg){ if(String(st.bg).indexOf("bg:") === 0) drawBg(c, st.bg.slice(3), PW * s, PH * s); else { c.fillStyle = st.bg; c.fillRect(0, 0, PW * s, PH * s); } }
+  if(st.bg && (!only || only === "bg")){ if(String(st.bg).indexOf("bg:") === 0) drawBg(c, st.bg.slice(3), PW * s, PH * s); else { c.fillStyle = st.bg; c.fillRect(0, 0, PW * s, PH * s); } }
   else if(!forPrint && SH.base === "clear"){   // 透明ケース：市松もようで透けていることを表す
     const g = 24 * s; for(let y = 0; y * g < PH * s; y++) for(let x = 0; x * g < PW * s; x++){ c.fillStyle = (x + y) % 2 ? "#e9edf0" : "#f8fafb"; c.fillRect(x * g, y * g, g, g); }
   }
   else if(!forPrint && SH.base){ c.fillStyle = SH.base; c.fillRect(0, 0, PW * s, PH * s); }
   st.photos.forEach(p => {   // 写真を下から順に重ねる（形で切り抜き、ふちどりを付ける）
     const m = media[p.id]; if(!m || !m.img) return;
+    if(only && only !== (p.isBg ? "bg" : "photo")) return;
     const W = p.w * p.scale * s, H = p.h * p.scale * s, k = p.shape || "rect", b = p.border, bw = b && b.w ? b.w * s : 0, solid = bw && (b.style || "solid") === "solid";
     c.save(); c.translate(p.x * s, p.y * s); c.rotate(p.rot * Math.PI / 180);
     const sticker = bw && m.cut && k === "rect";   // 切り抜いた写真：形にそって白フチ（プリクラ風）
@@ -442,6 +443,7 @@ function paint(c, s, forPrint){
     c.restore();
   });
   st.texts.forEach(t => {
+    if(only && only !== (t.stk ? "stamp" : "text")) return;
     if(t.stk){   // スタンプ
       c.save(); c.translate(t.x * s, t.y * s); c.rotate((t.rot || 0) * Math.PI / 180);
       const d = STICKERS.find(x => x.id === t.stk) || {};
@@ -605,6 +607,12 @@ document.addEventListener("click", async e => {
   try{ const blob = await (await fetch("img/sample-shiba.jpg")).blob(); onPhoto(new File([blob], "sample.jpg", { type: "image/jpeg" })); }
   catch(err){ toast("見本の写真を読み込めませんでした"); }
 });
+// 元画像：お客様が選んだファイルをそのまま送る。JPEG・PNG以外や12MBを超えるときだけ、長辺2400pxのJPEGを送る
+async function originalData(file, fallback){
+  if(!file || !/^image\/(jpeg|png)$/.test(file.type) || file.size > 12 * 1024 * 1024) return { data: fallback.split(",")[1], mime: "image/jpeg" };
+  const url = await new Promise((ok, ng) => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.onerror = ng; rd.readAsDataURL(file); });
+  return { data: url.split(",")[1], mime: file.type };
+}
 async function onPhoto(file){
   if(!file) return;
   if(st.photos.length >= MAX_PHOTOS){ toast("写真は" + MAX_PHOTOS + "枚までです"); return; }
@@ -614,7 +622,7 @@ async function onPhoto(file){
     const im = await loadImage(file);
     const big = toJpeg(im, 2400, .92);
     const img = new Image(); img.src = big; await img.decode();
-    Object.assign(m, { img, orig: img, cut: false, cutImg: null });
+    Object.assign(m, { img, orig: img, file, cut: false, cutImg: null });
     push();
     const p = { id, w: img.naturalWidth, h: img.naturalHeight, x: PW / 2, y: PH / 2, scale: 1, rot: 0 };
     let wantCut = false;
@@ -623,7 +631,7 @@ async function onPhoto(file){
     st.photos.push(p); selP = id; sel = "photo"; draw(); renderPanel();
     if(wantCut){ toast("背景を消しています（はじめては少し時間がかかります）"); setTimeout(removeBg, 0); }
     setState("写真を送っています…");
-    const r = await api({ action: "uploadPhoto", sid: DSID, name: file.name, data: big.split(",")[1] });
+    const r = await api({ action: "uploadPhoto", sid: DSID, name: file.name, ...(await originalData(file, big)) });
     m.fileId = r.fileId; m.uploading = false; if(selP === id) setState("写真を受け付けました");
   }catch(err){ console.error(err); m.uploading = false; m.err = err.message; if(selP === id) setState(err.message, true); else toast(err.message); }
   renderPanel();
@@ -635,12 +643,12 @@ async function replacePhoto(file){
   setState("写真を入れ替えています…");
   try{
     const im = await loadImage(file), big = toJpeg(im, 2400, .92), img = new Image(); img.src = big; await img.decode();
-    Object.assign(m, { img, orig: img, cut: false, cutImg: null });
+    Object.assign(m, { img, orig: img, file, cut: false, cutImg: null });
     push();
     const dispW = old.w * old.scale, np = Object.assign({}, old, { id, w: img.naturalWidth, h: img.naturalHeight });
     np.scale = old.isBg ? Math.max(PW / np.w, PH / np.h) : dispW / np.w;
     st.photos[idx] = np; selP = id; sel = "photo"; draw(); renderPanel(); toast("写真" + NUM(idx) + "を入れ替えました");
-    const r = await api({ action: "uploadPhoto", sid: DSID, name: file.name, data: big.split(",")[1] });
+    const r = await api({ action: "uploadPhoto", sid: DSID, name: file.name, ...(await originalData(file, big)) });
     m.fileId = r.fileId; m.uploading = false; if(selP === id) setState("写真を受け付けました");
   }catch(err){ console.error(err); m.uploading = false; m.err = err.message; if(selP === id) setState(err.message, true); else toast(err.message); }
   renderPanel();
@@ -1259,9 +1267,17 @@ document.getElementById("confirmBtn").onclick = () => {
   noFrame = true; const pc = prev.getContext("2d"); noFrame = true; paint(pc, .25, false);
   const thumb = prev.toDataURL("image/jpeg", .85);
   // お客様が画面で見ている完成イメージ（ケースの形・カメラの穴・素材の色ごと）。LICOが配置を確認するために保存する
-  const look = document.createElement("canvas"); look.width = Math.round(PW * .6); look.height = Math.round(PH * .6);
-  const lc = look.getContext("2d"); lc.fillStyle = "#ffffff"; lc.fillRect(0, 0, look.width, look.height); paint(lc, .6, false); noFrame = false;
+  const look = document.createElement("canvas"); look.width = PW; look.height = PH;
+  const lc = look.getContext("2d"); lc.fillStyle = "#ffffff"; lc.fillRect(0, 0, look.width, look.height); paint(lc, 1, false); noFrame = false;
   const lookData = look.toDataURL("image/jpeg", .9);
+  // 分割データ：印刷用と同じ大きさ・同じ位置の透明PNG。中身がある部分だけ作る
+  const layer = only => { const cv2 = document.createElement("canvas"); cv2.width = PW; cv2.height = PH; paint(cv2.getContext("2d"), 1, true, only); return cv2.toDataURL("image/png"); };
+  const layers = [
+    ["bgFileId", "bg", !!st.bg || st.photos.some(p => p.isBg)],
+    ["photoLayerFileId", "photo", st.photos.some(p => !p.isBg)],
+    ["textFileId", "text", st.texts.some(t => !t.stk && t.text)],
+    ["stampFileId", "stamp", st.texts.some(t => t.stk)]
+  ].filter(x => x[2]).map(([key, only]) => ({ key, name: only + ".png", data: layer(only).split(",")[1] }));
   const host = document.getElementById("modalHost");
   const chk = designChecks(), reds = chk.filter(x => x.lv === "red");
   const chkHtml = chk.length ? `<div class="chk" role="alert" style="border:2px solid ${reds.length ? "#d4262c" : "#d9a400"};border-radius:10px;padding:10px 12px;margin:8px 0;background:${reds.length ? "#fff1f1" : "#fff9e6"}"><b style="color:${reds.length ? "#d4262c" : "#8a6a00"}">${reds.length ? "⚠ 直したほうがよい点があります" : "ご確認ください"}</b><ul style="margin:6px 0 0 18px;padding:0;font-size:13px;line-height:1.7">${chk.map(x => `<li style="color:${x.lv === "red" ? "#d4262c" : "#6b5300"}">${esc(x.msg)}</li>`).join("")}</ul>${reds.length ? `<label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-size:13px"><input type="checkbox" id="okRed"> 上の点を確認しました。このまま注文します</label>` : ""}</div>` : `<p class="help" style="color:#1a7f4b">✔ 写真・文字・カメラの穴のチェック：問題は見つかりませんでした</p>`;
@@ -1287,10 +1303,12 @@ document.getElementById("confirmBtn").onclick = () => {
         api({ action: "uploadPhoto", sid: DSID, name: png ? "design.png" : "design.jpg", mime: png ? "image/png" : "image/jpeg", data: full.split(",")[1] }),
         api({ action: "uploadPhoto", sid: DSID, name: "preview.jpg", data: lookData.split(",")[1] })
       ]));
+      const layerIds = {};   // 1枚ずつ順に送る（スマホの通信と、受付側の混み合いを避ける）
+      for(const l of layers) layerIds[l.key] = (await retry(() => api({ action: "uploadPhoto", sid: DSID, name: l.name, mime: "image/png", data: l.data }))).fileId;
       await saveMy().catch(() => {});   // カートに入れたデザインは、マイデザインにも残す（あとでカートから開き直して直せる）
       const cart = getCart(), fromKey = qs.get("fromCart"), at = fromKey ? cart.findIndex(x => x.key === fromKey) : -1;
       const newKey = Date.now().toString(36), editUrl = myId ? "design.html?" + new URLSearchParams(Object.assign(Object.fromEntries(qs), { my: myId, fromCart: newKey })).toString() : "";
-      cart.push({ key: newKey, editUrl, productId: PR.id, option: optLabel, caseColor: CC ? CC.label : "", variant: variant ? variant.id : "", model: optLabel || PR.short, qty, fileId: fileIds[0], fileIds, designFileId: r.fileId, previewFileId: rl.fileId, thumb,
+      cart.push({ key: newKey, editUrl, productId: PR.id, option: optLabel, caseColor: CC ? CC.label : "", variant: variant ? variant.id : "", model: optLabel || PR.short, qty, fileId: fileIds[0], fileIds, designFileId: r.fileId, previewFileId: rl.fileId, ...layerIds, thumb,
         cut, text: st.texts.filter(t => !t.stk).map(t => t.text).join("／"), font: st.texts.filter(t => !t.stk).map(t => (P.fonts.find(f => f.id === t.font) || {}).label).join("／"),
         color: st.texts.filter(t => !t.stk).map(t => colorName(t.color)).join("／") });
       if(at >= 0){ const it = cart.pop(); cart[at] = it; }   // カートから開き直して直した場合は、もとの行と入れ替える
@@ -1321,7 +1339,7 @@ async function saveMy(silent){
     const media2 = {};
     for(const p of st.photos){
       const m = media[p.id];
-      media2[p.id] = { orig: m.orig.src, cut: !!m.cut, cutBlob: m.cutImg ? (m.cutImg.src ? await fetch(m.cutImg.src).then(r => r.blob()) : await new Promise(r => m.cutImg.toBlob(r, "image/png"))) : null };
+      media2[p.id] = { orig: m.orig.src, file: m.file || null, cut: !!m.cut, cutBlob: m.cutImg ? (m.cutImg.src ? await fetch(m.cutImg.src).then(r => r.blob()) : await new Promise(r => m.cutImg.toBlob(r, "image/png"))) : null };
     }
     const now = Date.now();
     if(!myId) myId = "d" + now.toString(36);
@@ -1357,7 +1375,7 @@ async function openMy(){
     const orig = new Image(); orig.src = md.orig; await orig.decode();
     let cutImg = null;
     if(md.cutBlob){ cutImg = new Image(); cutImg.src = URL.createObjectURL(md.cutBlob); await cutImg.decode(); }
-    media[p.id] = { img: md.cut && cutImg ? cutImg : orig, orig, cut: !!(md.cut && cutImg), cutImg, fileId: "", uploading: true, err: "" };
+    media[p.id] = { img: md.cut && cutImg ? cutImg : orig, orig, file: md.file || null, cut: !!(md.cut && cutImg), cutImg, fileId: "", uploading: true, err: "" };
   }
   st.bg = d.st.bg; st.texts = d.st.texts || []; st.photos = d.st.photos.filter(p => media[p.id]);
   selP = (st.photos[st.photos.length - 1] || {}).id || null; sel = selP ? "photo" : null;
@@ -1365,7 +1383,7 @@ async function openMy(){
   // 写真を送り直す（注文のときに必要）
   await Promise.all(st.photos.map(async (p, i) => {
     const m = media[p.id];
-    try{ const r = await api({ action: "uploadPhoto", sid: DSID, name: "photo" + (i + 1) + ".jpg", data: m.orig.src.split(",")[1] }); m.fileId = r.fileId; }
+    try{ const r = await api({ action: "uploadPhoto", sid: DSID, name: "photo" + (i + 1) + ".jpg", ...(await originalData(m.file, m.orig.src)) }); m.fileId = r.fileId; }
     catch(err){ m.err = err.message; }
     m.uploading = false; if(selP === p.id) setState(photoStateText(), !!m.err);
   }));
